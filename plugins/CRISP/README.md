@@ -1,6 +1,6 @@
 # CRISP - Code Review and Inspection for Secure Programming
 
-CRISP is a professional code review plugin for Claude Code by kyybainc. It provides automated code reviews with a focus on correctness, security, performance, and maintainability.
+CRISP is a professional code review plugin for Claude Code by KyyMarket. It provides automated code reviews with a focus on correctness, security, performance, and maintainability.
 
 ## Features
 
@@ -239,7 +239,7 @@ plugins/CRISP/
 
 ## Contributing
 
-This plugin is maintained by kyybainc. For issues or suggestions, please contact via the marketplace repository.
+This plugin is maintained by KyyMarket. For issues or suggestions, please contact via the marketplace repository.
 
 ## License
 
@@ -247,4 +247,4 @@ MIT
 
 ---
 
-**Made with ❤️ by kyybainc**
+**Made with ❤️ by KyyMarket**

@@ -1,10 +1,29 @@
 {
   "name": "CRISP",
-  "description": "Code review agent by kyybainc: reviews code changes for bugs, security, performance and readability",
+  "displayName": "CRISP Code Review",
+  "description": "Expert code review agent: finds bugs, security issues, performance problems & quality improvements",
+  "longDescription": "CRISP (Code Review and Inspection for Secure Programming) is a professional code review agent that analyzes your code changes for correctness, security vulnerabilities, performance issues, and maintainability. Get expert reviews before committing with /review or run security scans with /security.",
   "version": "1.0.0",
   "author": {
-    "name": "kyybainc"
+    "name": "KyyMarket",
+    "url": "https://github.com/nirmaljp10"
+  },
+  "homepage": "https://github.com/nirmaljp10/kyymarketplace",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nirmaljp10/kyymarketplace"
   },
   "license": "MIT",
-  "keywords": ["code-review", "review", "security", "quality"]
+  "category": "Development Tools",
+  "keywords": [
+    "code-review",
+    "review",
+    "security",
+    "quality",
+    "linting",
+    "static-analysis",
+    "bugs",
+    "vulnerabilities"
+  ],
+  "icon": "icon.svg"
 }
