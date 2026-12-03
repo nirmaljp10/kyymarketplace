@@ -1,9 +1,4 @@
 {
-  "name": "kyymarketplace",
-  "owner": {
-    "name": "KyyMarket",
-    "email": "nirmaljp10@gmail.com"
-  },
   "plugins": [
     {
       "name": "CRISP",
