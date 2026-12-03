@@ -12,16 +12,16 @@ CRISP is a professional code review plugin for Claude Code by kyybainc. It provi
 
 ## Installation
 
-Add the kyybamarketplace to Claude Code:
+Add the kyymarketplace to Claude Code:
 
 ```bash
-/plugin marketplace add nirmaljp10/kyybamarketplace
+/plugin marketplace add nirmaljp10/kyymarketplace
 ```
 
 Install CRISP:
 
 ```bash
-/plugin install CRISP@kyybamarketplace
+/plugin install CRISP@kyymarketplace
 ```
 
 ## Usage
