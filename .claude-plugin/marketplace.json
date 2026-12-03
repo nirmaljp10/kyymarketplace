@@ -4,36 +4,10 @@
     "name": "KyyMarket",
     "email": "nirmaljp10@gmail.com"
   },
-  "metadata": {
-    "description": "Public Claude Code plugin marketplace by KyyMarket",
-    "version": "1.0.0"
-  },
   "plugins": [
     {
       "name": "CRISP",
-      "source": "./plugins/CRISP",
-      "displayName": "CRISP Code Review",
-      "description": "Expert code review agent: finds bugs, security issues, performance problems & quality improvements",
-      "longDescription": "CRISP (Code Review and Inspection for Secure Programming) is a professional code review agent that analyzes your code changes for correctness, security vulnerabilities, performance issues, and maintainability. Get expert reviews before committing with /review or run security scans with /security.",
-      "version": "1.0.0",
-      "author": {
-        "name": "KyyMarket",
-        "url": "https://github.com/nirmaljp10"
-      },
-      "homepage": "https://github.com/nirmaljp10/kyymarketplace",
-      "license": "MIT",
-      "category": "Development Tools",
-      "keywords": [
-        "code-review",
-        "review",
-        "security",
-        "quality",
-        "linting",
-        "static-analysis",
-        "bugs",
-        "vulnerabilities"
-      ],
-      "icon": "./plugins/CRISP/.claude-plugin/icon.svg"
+      "path": "plugins/CRISP"
     }
   ]
 }
