@@ -1,4 +1,6 @@
 {
+  "name": "kyymarketplace",
+  "description": "KyyMarket Plugin Marketplace",
   "plugins": [
     {
       "name": "CRISP",
