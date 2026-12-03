@@ -1,0 +1,9 @@
+{
+  "name": "HELLO",
+  "description": "Starter plugin from kyybainc: a greet skill and a reviewer agent",
+  "version": "1.0.0",
+  "author": {
+    "name": "kyybainc"
+  },
+  "license": "MIT"
+}

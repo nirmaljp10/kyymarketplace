@@ -1,0 +1,24 @@
+{
+  "name": "kyybamarketplace",
+  "owner": {
+    "name": "kyybainc",
+    "email": "nirmaljp10@gmail.com"
+  },
+  "metadata": {
+    "description": "Public Claude Code plugin marketplace by kyybainc",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "CRISP",
+      "source": "./plugins/CRISP",
+      "description": "Starter plugin from kyybainc: a greet skill and a reviewer agent",
+      "version": "1.0.0",
+      "author": {
+        "name": "kyybainc"
+      },
+      "license": "MIT",
+      "keywords": ["starter", "example"]
+    }
+  ]
+}
