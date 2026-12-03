@@ -20,7 +20,7 @@ Then install a plugin:
 
 | Plugin | What it does |
 |--------|--------------|
-| HELLO  | Starter plugin with a `greet` skill and a `reviewer` agent |
+| CRISP  | Code review agent that reviews changes for bugs, security, performance and readability |
 
 ## Adding a new plugin
 

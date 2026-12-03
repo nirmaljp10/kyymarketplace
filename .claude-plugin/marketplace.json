@@ -12,13 +12,18 @@
     {
       "name": "CRISP",
       "source": "./plugins/CRISP",
-      "description": "Starter plugin from kyybainc: a greet skill and a reviewer agent",
+      "description": "Code review agent by kyybainc: reviews code changes for bugs, security, performance and readability",
       "version": "1.0.0",
       "author": {
         "name": "kyybainc"
       },
       "license": "MIT",
-      "keywords": ["starter", "example"]
+      "keywords": [
+        "code-review",
+        "review",
+        "security",
+        "quality"
+      ]
     }
   ]
 }
