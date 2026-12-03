@@ -7,13 +7,13 @@ Public Claude Code plugin marketplace by **kyybainc**.
 In Claude Code, add the marketplace (replace `kyybainc` if your GitHub account or org name is different):
 
 ```
-/plugin marketplace add kyybainc/kyybamarketplace
+/plugin marketplace add nirmaljp10/kyybamarketplace
 ```
 
 Then install a plugin:
 
 ```
-/plugin install HELLO@kyybamarketplace
+/plugin install CRISP@kyybamarketplace
 ```
 
 ## Plugins
