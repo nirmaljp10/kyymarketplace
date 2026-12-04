@@ -22,6 +22,15 @@ Then install a plugin:
 |--------|--------------|
 | CRISP  | Code review agent that reviews changes for bugs, security, performance and readability |
 
+## CRISP without Claude Code
+
+The same reviews are available as a command-line tool for anyone on the team, and for CI. See [crisp-cli/README.md](crisp-cli/README.md).
+
+```
+pipx install "git+https://github.com/nirmaljp10/kyymarketplace.git#subdirectory=crisp-cli"
+crisp review
+```
+
 ## Adding a new plugin
 
 1. Create a folder `plugins/<NAME>/` with `.claude-plugin/plugin.json`.
