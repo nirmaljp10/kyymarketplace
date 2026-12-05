@@ -2,6 +2,8 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+from crisp.packs import PACKS
+
 PROJECT_FILE = ".crisp.toml"
 USER_FILE = Path.home() / ".crisp.toml"
 
@@ -31,9 +33,15 @@ class Config:
     aws_region: str = "us-east-1"
     fail_on: str = "critical"
     rules: list[str] = field(default_factory=list)
+    packs: list[str] = field(default_factory=list)
+    auto_packs: bool = True
+    project_rules: bool = True
     exclude: list[str] = field(default_factory=lambda: list(DEFAULT_EXCLUDE))
 
     def validate(self) -> None:
+        unknown_packs = set(self.packs) - set(PACKS)
+        if unknown_packs:
+            raise ConfigError(f"unknown packs: {', '.join(sorted(unknown_packs))} (available: {', '.join(PACKS)})")
         if self.provider not in PROVIDERS:
             raise ConfigError(f"provider must be one of {PROVIDERS}, got {self.provider!r}")
         if self.effort not in EFFORTS:
@@ -86,6 +94,17 @@ effort = "high"
 # Exit with code 1 when a finding at or above this severity is found.
 # critical | important | suggestion | none
 fail_on = "critical"
+
+# Built-in rule packs. With auto_packs on, CRISP picks packs from the changed
+# files and their code (.java -> java, .tsx -> typescript + react,
+# org.springframework -> spring, NVARCHAR -> sqlserver, ...).
+# List packs here to always apply them. Run `crisp packs` to see them all.
+auto_packs = true
+packs = []
+
+# Also enforce the coding standards in this repo's own rules files
+# (.clinerules, CLAUDE.md, .github/copilot-instructions.md).
+project_rules = true
 
 # Project-specific rules CRISP should enforce, in plain English.
 rules = [

@@ -46,6 +46,7 @@ To review pull requests you also need the GitHub CLI, signed in with `gh auth lo
 | `crisp security ...` | The same targets as `review`, checking only for security problems. |
 | `crisp pr <url-or-number>` | A GitHub pull request. Add `--security` for a security review, or `--comment` to post the review on the PR. |
 | `crisp init` | Creates a `.crisp.toml` settings file in the project. |
+| `crisp packs [name]` | Lists the built-in rule packs, or shows the rules in one pack. |
 
 Options for every review command:
 
@@ -59,6 +60,58 @@ Exit codes: `0` means no blocking findings, `1` means at least one finding at or
 
 CRISP sends the code it reviews to Claude. Lock files and minified files are skipped. Very large changes are refused rather than cut off; if that happens, name specific files or folders.
 
+## What is never sent
+
+- **Sensitive files are withheld.** CRISP never sends the contents of `.env` files, key and certificate files (`*.pem`, `*.key`, `*.p12`, `*.jks`, `id_rsa` and similar), credential files (`.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`) or Terraform state. Templates such as `.env.example` are still reviewed. The report lists withheld files, and the review warns if one of them looks risky to commit.
+- **Secrets are masked.** Before anything is sent, CRISP masks values that look like secrets: cloud and API keys, GitHub and GitLab tokens, JWTs, private key blocks, and values assigned to names like `password`, `secret`, `token` or `api_key`. Only the first 4 characters are kept, for example `AKIA...[REDACTED]`. Claude still reports each one as a hard-coded secret. Placeholders like `${DB_PASSWORD}` are left alone.
+
+## Project rules files
+
+CRISP automatically enforces the coding standards your repo already has for AI assistants:
+
+- `.clinerules` (a file, or a folder of `.md`/`.txt` files)
+- `CLAUDE.md` and `.claude/CLAUDE.md`
+- `.github/copilot-instructions.md`
+
+`.clinerules` and `CLAUDE.md` are read from the repo root and from every folder that contains a changed file, so a folder's rules apply to the code inside it. For `crisp pr`, the files are read from the PR's base branch, so a PR cannot change the rules it is reviewed against. Workflow instructions in these files (how to build, which commands to run) are ignored; only coding standards are checked. Findings that break a rule are tagged with their source, for example `[.clinerules] ...`.
+
+Turn this off with `project_rules = false` in `.crisp.toml`.
+
+## Rule packs
+
+CRISP has 88 built-in rule packs. By default it picks them for you from the changed files, so there is nothing to set up. It looks at:
+
+- **File types:** `.java` gets `java`, `.tsx` gets `javascript`, `typescript` and `react`, `.sql` gets `sql`.
+- **File names and folders:** `Jenkinsfile`, `.github/workflows/*.yml`, `V3__x.sql`, `db.changelog-master.yaml`, `Chart.yaml`, `*.component.ts`.
+- **The code itself:** `org.springframework` gets `spring`, `from django` gets `django`, `mongoose` gets `mongodb`, `NVARCHAR` or `dbo.` gets `sqlserver`, `VARCHAR2` gets `oracle`, `JSONB` gets `postgres`, `apiVersion:` + `kind:` gets `kubernetes`.
+
+| Group | Packs |
+|---|---|
+| Languages | `java`, `kotlin`, `scala`, `groovy`, `dart` (with Flutter), `objc`, `dotnet` (C#), `vbnet`, `fsharp`, `python`, `go`, `rust`, `cpp` (C and C++), `swift`, `php`, `ruby`, `perl`, `r`, `elixir` (with Erlang), `haskell`, `lua`, `cobol`, `vba`, `apex` (Salesforce), `solidity`, `javascript`, `typescript` |
+| Frameworks | `nodejs` (Express, NestJS, Fastify, Koa), `react`, `nextjs`, `angular`, `vue`, `svelte`, `jquery`, `spring`, `django`, `flask`, `fastapi`, `rails`, `android` |
+| Web and APIs | `html`, `css` (with SCSS and Less), `graphql`, `openapi`, `protobuf` (with gRPC) |
+| Databases | `sql` (all databases), `sqlserver`, `oracle`, `postgres`, `mysql` (with MariaDB), `sqlite`, `mongodb`, `redis`, `db2`, `snowflake`, `bigquery`, `cassandra`, `dynamodb`, `elasticsearch` |
+| Migrations and ORMs | `flyway`, `liquibase`, `hibernate` (JPA), `entityframework`, `sqlalchemy` (with Alembic), `sequelize`, `typeorm`, `prisma`, `knex`, `mybatis` |
+| Data and messaging | `kafka` (with RabbitMQ), `spark` (with PySpark), `airflow`, `dbt` |
+| Code quality | `tests` (test files in any language), `dependencies` (pom.xml, package.json, requirements.txt, .csproj, go.mod and others) |
+| Build, infrastructure and CI/CD | `gradle`, `shell` (bash, PowerShell), `docker`, `kubernetes`, `helm`, `ansible`, `terraform`, `cloudformation`, `bicep`, `github-actions`, `gitlab-ci`, `azure-pipelines`, `jenkins` |
+
+See every pack and its rules from the command line:
+
+```bash
+crisp packs            # list all packs
+crisp packs sqlserver  # show the rules in one pack
+```
+
+The report lists which packs were used. Claude applies each pack only to the files it is about, so the React rules are not checked against C# code.
+
+To always apply some packs, list them; to use only the ones you list, turn auto-detection off:
+
+```toml
+packs = ["sql"]        # always added
+auto_packs = false     # optional: do not pick packs automatically
+```
+
 ## Per-project settings
 
 Run `crisp init` in a project to create `.crisp.toml`, then commit it so everyone uses the same rules:
@@ -71,6 +124,10 @@ effort = "high"
 # aws_region = "us-east-1"    # Bedrock only
 fail_on = "critical"
 
+auto_packs = true             # pick rule packs from the changed files, see below
+packs = []                    # packs to always apply, e.g. ["sql"]
+project_rules = true          # also enforce .clinerules / CLAUDE.md / copilot-instructions
+
 rules = [
   "All SQL must use parameterized queries.",
   "Public service methods must have unit tests.",
@@ -79,7 +136,7 @@ rules = [
 exclude = ["generated/*"]
 ```
 
-`rules` are written in plain English and CRISP checks every review against them. You can also put personal defaults in `~/.crisp.toml`; the project file wins where both set a value.
+`rules` are extra project rules written in plain English, and CRISP checks every review against them. You can also put personal defaults in `~/.crisp.toml`; the project file wins where both set a value.
 
 ## Use it in CI
 

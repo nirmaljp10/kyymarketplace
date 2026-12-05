@@ -4,10 +4,23 @@ import sys
 from pathlib import Path
 
 from crisp import __version__
-from crisp.changes import ChangeError, collect_local, collect_paths, collect_pr, post_pr_comment, repo_root
+from crisp.changes import (
+    ChangeError,
+    changed_paths,
+    changed_texts,
+    collect_local,
+    collect_paths,
+    collect_pr,
+    gh_contents_fetcher,
+    post_pr_comment,
+    repo_root,
+)
 from crisp.config import EFFORTS, PROJECT_FILE, SAMPLE, SEVERITIES, ConfigError, load_config
+from crisp.packs import DESCRIPTIONS, PACKS, detect_packs
+from crisp.redact import redact_changeset
 from crisp.report import at_or_above, render_json, render_markdown, render_text
 from crisp.reviewer import ReviewError, run_review
+from crisp.rules import REMOTE_DEPTH, REMOTE_MAX_DIRS, collect_rules, local_fetcher
 
 EXIT_OK, EXIT_FINDINGS, EXIT_ERROR = 0, 1, 2
 
@@ -42,7 +55,26 @@ def build_parser() -> argparse.ArgumentParser:
     _common(p)
 
     sub.add_parser("init", help=f"create a {PROJECT_FILE} for this project")
+
+    p = sub.add_parser("packs", help="list the built-in rule packs, or show the rules in one pack")
+    p.add_argument("name", nargs="?", help="pack to show, e.g. java")
     return parser
+
+
+def _packs(name: str | None) -> int:
+    if name is None:
+        width = max(map(len, PACKS))
+        for pack, rules in PACKS.items():
+            print(f"{pack:<{width}}  {DESCRIPTIONS[pack]} ({len(rules)} rules)")
+        print("\nShow one pack's rules with: crisp packs <name>")
+        return EXIT_OK
+    if name not in PACKS:
+        print(f"unknown pack {name!r}; run `crisp packs` to list them", file=sys.stderr)
+        return EXIT_ERROR
+    print(f"{name}: {DESCRIPTIONS[name]}")
+    for rule in PACKS[name]:
+        print(f"  - {rule}")
+    return EXIT_OK
 
 
 def _init(cwd: Path) -> int:
@@ -61,6 +93,8 @@ def run(argv: list[str] | None = None) -> int:
 
     if args.command == "init":
         return _init(cwd)
+    if args.command == "packs":
+        return _packs(args.name)
 
     root = repo_root(cwd)
     cfg = load_config(root)
@@ -87,6 +121,19 @@ def run(argv: list[str] | None = None) -> int:
     if cs.empty:
         print(f"Nothing to review ({cs.label}).", file=sys.stderr)
         return EXIT_OK
+
+    detected = detect_packs(changed_paths(cs), changed_texts(cs)) if cfg.auto_packs else []
+    cs.packs = list(dict.fromkeys([*cfg.packs, *detected]))
+    if cfg.project_rules:
+        if cs.pr:
+            found, notes = collect_rules(
+                gh_contents_fetcher(cs.pr), changed_paths(cs), max_depth=REMOTE_DEPTH, max_dirs=REMOTE_MAX_DIRS
+            )
+        else:
+            found, notes = collect_rules(local_fetcher(root or cwd), changed_paths(cs))
+        cs.rules, cs.skipped = found, cs.skipped + notes
+    # Last step before sending, so rules files and PR descriptions are masked too.
+    redact_changeset(cs)
 
     print(f"CRISP {mode}: {cs.label} - {cfg.model}, effort {cfg.effort}...", file=sys.stderr)
     review = run_review(cs, cfg, mode)

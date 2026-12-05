@@ -1,3 +1,4 @@
+import base64
 import fnmatch
 import json
 import os
@@ -5,12 +6,21 @@ import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote, urlparse
 
 # Roughly 150K tokens of input; keeps a review well inside the model's context
 # and its cost predictable. Larger changes must be narrowed by the user.
 MAX_DIFF_CHARS = 400_000
 MAX_CONTEXT_CHARS = 200_000
 MAX_FILE_CHARS = 60_000
+
+# Never sent to the model, whatever the config says; the review only learns that they changed.
+SENSITIVE = [
+    ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore", "*.kdbx",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".git-credentials", ".netrc", ".npmrc",
+    ".pypirc", "credentials", "credentials.json", "*.tfstate", "*.tfstate.*",
+]
+_SAFE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 
 
 class ChangeError(Exception):
@@ -24,10 +34,15 @@ class ChangeSet:
     files: dict[str, str] = field(default_factory=dict)
     description: str = ""
     skipped: list[str] = field(default_factory=list)
+    withheld: list[str] = field(default_factory=list)
+    rules: dict[str, str] = field(default_factory=dict)
+    packs: list[str] = field(default_factory=list)
+    redactions: int = 0
+    pr: dict | None = None
 
     @property
     def empty(self) -> bool:
-        return not self.diff.strip() and not self.files
+        return not self.diff.strip() and not self.files and not self.withheld
 
 
 def _run(cmd: list[str], cwd: Path | None = None, stdin: str | None = None) -> str:
@@ -59,32 +74,75 @@ def repo_root(cwd: Path) -> Path | None:
         return None
 
 
-def is_excluded(path: str, patterns: list[str]) -> bool:
+def _matches(path: str, patterns: list[str]) -> bool:
     name = path.rsplit("/", 1)[-1]
     return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(name, p) for p in patterns)
+
+
+def is_sensitive(path: str) -> bool:
+    return _matches(path, SENSITIVE) and not path.endswith(_SAFE_SUFFIXES)
+
+
+def is_excluded(path: str, patterns: list[str]) -> bool:
+    return _matches(path, patterns)
+
+
+def classify(path: str, exclude: list[str]) -> str | None:
+    """'withheld' for sensitive files, 'skipped' for excluded ones, None if the file can be sent."""
+    if is_sensitive(path):
+        return "withheld"
+    if is_excluded(path, exclude):
+        return "skipped"
+    return None
 
 
 _DIFF_HEADER = re.compile(r"^diff --git a/(.+?) b/(.+)$", re.MULTILINE)
 
 
-def filter_diff(diff: str, exclude: list[str]) -> tuple[str, list[str]]:
-    """Drop per-file sections of a unified diff whose path matches an exclude pattern."""
+def filter_diff(diff: str, exclude: list[str]) -> tuple[str, list[str], list[str]]:
+    """Drop per-file sections of a unified diff for excluded or sensitive paths."""
     starts = [m.start() for m in _DIFF_HEADER.finditer(diff)]
     if not starts:
-        return diff, []
-    kept, skipped = [diff[: starts[0]]], []
+        return diff, [], []
+    kept, skipped, withheld = [diff[: starts[0]]], [], []
     for i, start in enumerate(starts):
         end = starts[i + 1] if i + 1 < len(starts) else len(diff)
         section = diff[start:end]
         path = _DIFF_HEADER.match(section).group(2)
-        if is_excluded(path, exclude):
+        kind = classify(path, exclude)
+        if kind == "withheld":
+            withheld.append(path)
+        elif kind == "skipped":
             skipped.append(path)
         else:
             kept.append(section)
-    return "".join(kept), skipped
+    return "".join(kept), skipped, withheld
 
 
-def _read_text(path: Path) -> str | None:
+def changed_paths(cs: ChangeSet) -> list[str]:
+    paths = set(cs.files) | set(cs.withheld)
+    paths.update(m.group(2) for m in _DIFF_HEADER.finditer(cs.diff))
+    return sorted(p for p in paths if ":" not in p and not p.startswith("/"))
+
+
+def changed_texts(cs: ChangeSet) -> dict[str, str]:
+    """Each changed path's full contents (when known) plus its diff section."""
+    texts = dict(cs.files)
+    starts = [m.start() for m in _DIFF_HEADER.finditer(cs.diff)]
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else len(cs.diff)
+        section = cs.diff[start:end]
+        path = _DIFF_HEADER.match(section).group(2)
+        # Drop the +/-/space column so patterns anchored at line start still match.
+        code = "\n".join(
+            line[1:] for line in section.splitlines()
+            if line[:1] in "+- " and not line.startswith(("+++ ", "--- "))
+        )
+        texts[path] = texts.get(path, "") + "\n" + code
+    return texts
+
+
+def read_text(path: Path) -> str | None:
     try:
         data = path.read_bytes()
     except OSError:
@@ -98,7 +156,7 @@ def _add_context(cs: ChangeSet, root: Path, paths: list[str]) -> None:
     """Attach full contents of changed files so the reviewer sees surrounding code."""
     budget = MAX_CONTEXT_CHARS
     for rel in paths:
-        text = _read_text(root / rel)
+        text = read_text(root / rel)
         if text is None:
             continue
         if len(text) > MAX_FILE_CHARS or len(text) > budget:
@@ -129,25 +187,34 @@ def collect_local(root: Path, exclude: list[str], base: str | None = None, stage
 
     diff = git("diff", *rng, cwd=root)
     names = git("diff", "--name-only", "--diff-filter=d", *rng, cwd=root).splitlines()
+    extra_skipped: list[str] = []
+    extra_withheld: list[str] = []
 
     if not base and not staged:
         untracked = git("ls-files", "--others", "--exclude-standard", cwd=root).splitlines()
         for rel in untracked:
-            text = _read_text(root / rel)
-            if text is not None and not is_excluded(rel, exclude):
+            kind = classify(rel, exclude)
+            if kind == "withheld":
+                extra_withheld.append(rel)
+                continue
+            if kind == "skipped":
+                extra_skipped.append(rel)
+                continue
+            text = read_text(root / rel)
+            if text is not None:
                 diff += f"\ndiff --git a/{rel} b/{rel}\nnew file (untracked)\n--- /dev/null\n+++ b/{rel}\n"
                 diff += "".join(f"+{line}\n" for line in text.splitlines())
 
-    if not diff.strip() and not base and not staged:
+    if not diff.strip() and not extra_withheld and not base and not staged:
         sha = git("rev-parse", "--short", "HEAD", cwd=root).strip()
         diff = git("show", "HEAD", "--format=commit %H%n%n%s%n%n%b", cwd=root)
         names = git("show", "HEAD", "--name-only", "--diff-filter=d", "--format=", cwd=root).splitlines()
         label = f"last commit ({sha})"
 
-    diff, skipped = filter_diff(diff, exclude)
-    cs = ChangeSet(label=label, diff=diff, skipped=skipped)
+    diff, skipped, withheld = filter_diff(diff, exclude)
+    cs = ChangeSet(label=label, diff=diff, skipped=skipped + extra_skipped, withheld=withheld + extra_withheld)
     _check_size(cs)
-    _add_context(cs, root, [n for n in names if n and not is_excluded(n, exclude)])
+    _add_context(cs, root, [n for n in names if n and classify(n, exclude) is None])
     return cs
 
 
@@ -174,10 +241,14 @@ def collect_paths(cwd: Path, root: Path | None, targets: list[str], exclude: lis
     total = 0
     for path in found:
         rel = path.relative_to(base).as_posix() if path.is_relative_to(base) else str(path)
-        if is_excluded(rel, exclude):
+        kind = classify(rel, exclude)
+        if kind == "withheld":
+            cs.withheld.append(rel)
+            continue
+        if kind == "skipped":
             cs.skipped.append(rel)
             continue
-        text = _read_text(path)
+        text = read_text(path)
         if text is None:
             cs.skipped.append(f"{rel} (binary)")
             continue
@@ -195,15 +266,42 @@ def collect_pr(ref: str, exclude: list[str]) -> ChangeSet:
     """Fetch a pull request with the GitHub CLI, so private and org repos use the user's own gh login."""
     meta = json.loads(_run(["gh", "pr", "view", ref, "--json", "number,title,body,url,baseRefName,headRefName"]))
     diff = _run(["gh", "pr", "diff", ref])
-    diff, skipped = filter_diff(diff, exclude)
+    diff, skipped, withheld = filter_diff(diff, exclude)
+    url = urlparse(meta["url"])
+    owner, repo = url.path.strip("/").split("/")[:2]
     cs = ChangeSet(
         label=f"PR #{meta['number']}: {meta['title']} ({meta['headRefName']} -> {meta['baseRefName']})",
         diff=diff,
         description=(meta.get("body") or "").strip(),
         skipped=skipped,
+        withheld=withheld,
+        pr={"host": url.hostname, "owner": owner, "repo": repo, "base": meta["baseRefName"]},
     )
     _check_size(cs)
     return cs
+
+
+def gh_contents_fetcher(pr: dict):
+    """Read files from the PR's base branch, so a PR cannot change the rules it is reviewed against."""
+
+    def fetch(path: str) -> str | list[str] | None:
+        cmd = ["gh", "api"]
+        if pr["host"] != "github.com":
+            cmd += ["--hostname", pr["host"]]
+        cmd.append(f"repos/{pr['owner']}/{pr['repo']}/contents/{quote(path)}?ref={quote(pr['base'], safe='')}")
+        try:
+            data = json.loads(_run(cmd))
+        except ChangeError as e:
+            if "404" in str(e):
+                return None
+            raise
+        if isinstance(data, list):
+            return [item["path"] for item in data if item.get("type") == "file"]
+        if data.get("encoding") == "base64" and data.get("content"):
+            return base64.b64decode(data["content"]).decode("utf-8", errors="replace")
+        return None
+
+    return fetch
 
 
 def post_pr_comment(ref: str, body: str) -> None:

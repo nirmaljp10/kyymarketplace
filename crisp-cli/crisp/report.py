@@ -30,6 +30,21 @@ def _by_severity(review: Review) -> dict[str, list[Finding]]:
     return groups
 
 
+def _notes(cs: ChangeSet) -> list[str]:
+    notes = []
+    if cs.packs:
+        notes.append(f"Rule packs: {', '.join(cs.packs)}")
+    if cs.rules:
+        notes.append(f"Project rules files: {', '.join(cs.rules)}")
+    if cs.withheld:
+        notes.append(f"Not sent (sensitive files): {', '.join(cs.withheld)}")
+    if cs.redactions:
+        notes.append(f"Masked {cs.redactions} secret value(s) before sending")
+    if cs.skipped:
+        notes.append(f"Skipped: {', '.join(cs.skipped)}")
+    return notes
+
+
 def _location(f: Finding) -> str:
     return f"{f.file}:{f.line}" if f.line > 0 else f.file
 
@@ -52,8 +67,7 @@ def render_text(review: Review, cs: ChangeSet, color: bool) -> str:
         out.append(c("Good", "bold"))
         out.extend(f"  - {s}" for s in review.strengths)
         out.append("")
-    if cs.skipped:
-        out.append(c(f"Skipped: {', '.join(cs.skipped)}", "dim"))
+    out.extend(c(note, "dim") for note in _notes(cs))
     out.append(c("Verdict: ", "bold") + VERDICTS[review.verdict])
     return "\n".join(out)
 
@@ -75,8 +89,9 @@ def render_markdown(review: Review, cs: ChangeSet) -> str:
             ]
     if review.strengths:
         out += ["### Good", "", *(f"- {s}" for s in review.strengths), ""]
-    if cs.skipped:
-        out += [f"<sub>Skipped: {', '.join(cs.skipped)}</sub>", ""]
+    notes = _notes(cs)
+    if notes:
+        out += ["<sub>" + "<br>".join(notes) + "</sub>", ""]
     out.append(f"**Verdict:** {VERDICTS[review.verdict]}")
     return "\n".join(out)
 
@@ -85,5 +100,9 @@ def render_json(review: Review, cs: ChangeSet) -> str:
     data = review.model_dump()
     data["target"] = cs.label
     data["skipped"] = cs.skipped
+    data["withheld"] = cs.withheld
+    data["redactions"] = cs.redactions
+    data["rule_packs"] = cs.packs
+    data["project_rules_files"] = list(cs.rules)
     data["counts"] = {s: len(v) for s, v in _by_severity(review).items()}
     return json.dumps(data, indent=2)

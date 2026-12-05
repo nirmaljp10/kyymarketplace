@@ -5,8 +5,21 @@ from pathlib import Path
 import pytest
 
 from crisp import cli, config
-from crisp.changes import ChangeError, ChangeSet, collect_local, collect_paths, filter_diff, is_excluded
+from crisp.changes import (
+    ChangeError,
+    ChangeSet,
+    changed_paths,
+    changed_texts,
+    collect_local,
+    collect_paths,
+    filter_diff,
+    is_excluded,
+    is_sensitive,
+)
 from crisp.config import ConfigError, load_config
+from crisp.packs import DESCRIPTIONS, PACKS, detect_packs
+from crisp.redact import redact
+from crisp.rules import candidate_dirs, collect_rules, local_fetcher
 from crisp.report import at_or_above, render_json, render_markdown, render_text
 from crisp.reviewer import REVIEW_SCHEMA, Finding, Review, build_prompt
 
@@ -52,9 +65,66 @@ def test_filter_diff_drops_excluded_sections():
         "diff --git a/app.py b/app.py\n+ok\n"
         "diff --git a/yarn.lock b/yarn.lock\n+noise\n"
     )
-    kept, skipped = filter_diff(diff, ["*.lock"])
-    assert "app.py" in kept and "noise" not in kept
+    kept, skipped, withheld = filter_diff(diff + "diff --git a/.env b/.env\n+SECRET=abc\n", ["*.lock"])
+    assert "app.py" in kept and "noise" not in kept and "SECRET" not in kept
     assert skipped == ["yarn.lock"]
+    assert withheld == [".env"]
+
+
+def test_is_sensitive():
+    for path in [".env", "config/.env.prod", "certs/server.pem", "keys/app.key", "id_rsa", "infra/terraform.tfstate"]:
+        assert is_sensitive(path), path
+    for path in [".env.example", "src/KeyStore.java", "docs/environment.md", "key.txt"]:
+        assert not is_sensitive(path), path
+
+
+def test_redact_masks_known_secrets_and_keeps_code():
+    text = (
+        'aws = "AKIAABCDEFGHIJKLMNOP"\n'
+        "token: ghp_" + "a" * 36 + "\n"
+        'String password = "hunter2secret";\n'
+        "+db.password=SuperSecret99\n"
+        "db.user.password=${DB_PASSWORD}\n"
+        "String pwd = config.getPassword();\n"
+        "-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----\n"
+    )
+    out, n = redact(text)
+    assert n == 5
+    assert "AKIAABCDEFGHIJKLMNOP" not in out and "AKIA...[REDACTED]" in out
+    assert "hunter2secret" not in out and "SuperSecret99" not in out
+    assert "${DB_PASSWORD}" in out and "config.getPassword()" in out
+    assert "[REDACTED PRIVATE KEY]" in out
+
+
+def test_collect_local_withholds_sensitive_untracked(repo):
+    (repo / "app.py").write_text("def add(a, b):\n    return a - b\n")
+    (repo / ".env").write_text("API_KEY=real-secret-value\n")
+    cs = collect_local(repo, config.DEFAULT_EXCLUDE)
+    assert cs.withheld == [".env"]
+    assert "real-secret-value" not in cs.diff and ".env" not in cs.files
+
+
+def test_collect_rules_local_root_and_nested(tmp_path):
+    (tmp_path / ".clinerules").write_text("Use 4 spaces.\n")
+    (tmp_path / "svc" / "api").mkdir(parents=True)
+    (tmp_path / "svc" / "CLAUDE.md").write_text("Services must log with SLF4J.\n")
+    (tmp_path / "svc" / ".clinerules").mkdir()
+    (tmp_path / "svc" / ".clinerules" / "naming.md").write_text("Suffix DAOs with Dao.\n")
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other" / "CLAUDE.md").write_text("Not relevant.\n")
+    found, notes = collect_rules(local_fetcher(tmp_path), ["svc/api/Handler.java"])
+    assert list(found) == [".clinerules", "svc/.clinerules/naming.md", "svc/CLAUDE.md"]
+    assert notes == []
+
+
+def test_collect_rules_remote_depth_limit():
+    files = {".clinerules": "root", "svc/.clinerules": "svc", "svc/api/CLAUDE.md": "too deep"}
+    found, _ = collect_rules(files.get, ["svc/api/x.py"], max_depth=1, max_dirs=10)
+    assert found == {".clinerules": "root", "svc/.clinerules": "svc"}
+
+
+def test_candidate_dirs_order():
+    assert candidate_dirs(["b/c/x.py", "a/y.py", "z.py"]) == ["", "a", "b", "b/c"]
 
 
 def test_collect_local_uncommitted_and_untracked(repo):
@@ -127,9 +197,139 @@ def test_schema_matches_model_fields():
 
 
 def test_build_prompt_includes_rules_files_and_diff():
-    cs = ChangeSet(label="x", diff="diff --git a/a b/a\n+1\n", files={"a": "1\n"}, description="Fixes bug")
-    prompt = build_prompt(cs, ["No print()"])
-    assert "No print()" in prompt and '<file path="a">' in prompt and "<diff>" in prompt and "Fixes bug" in prompt
+    cs = ChangeSet(
+        label="x",
+        diff="diff --git a/a b/a\n+1\n",
+        files={"a": "1\n"},
+        description="Fixes bug",
+        rules={".clinerules": "Use tabs.\n"},
+        withheld=[".env"],
+    )
+    prompt = build_prompt(cs, ["No print()"], ["java"])
+    for expected in ["No print()", '<file path="a">', "<diff>", "Fixes bug", '<rule_pack name="java">',
+                     '<project_rules_file path=".clinerules">', "Withheld files", ".env"]:
+        assert expected in prompt, expected
+
+
+def test_every_pack_rule_has_a_severity():
+    for name, rules in PACKS.items():
+        assert rules, name
+        for rule in rules:
+            assert rule.startswith(("(critical) ", "(important) ", "(suggestion) ")), (name, rule)
+
+
+@pytest.mark.parametrize("paths, expected", [
+    (["src/Main.java"], ["java"]),
+    (["Api/Controllers/OrderController.cs", "Api/Api.csproj"], ["dotnet"]),
+    (["web/src/App.tsx"], ["javascript", "typescript", "react"]),
+    (["web/src/app/user/user.component.ts", "web/src/app/user/user.component.html"],
+     ["javascript", "typescript", "angular", "html"]),
+    (["server/routes/orders.js", "package.json"], ["javascript", "nodejs", "dependencies"]),
+    (["pom.xml", "src/test/java/OrderServiceTest.java"], ["java", "dependencies", "tests"]),
+    (["web/src/cart.spec.ts"], ["javascript", "typescript", "tests"]),
+    (["force-app/AccountTrigger.trigger", "contracts/Vault.sol"], ["apex", "solidity"]),
+    (["app/src/main/AndroidManifest.xml", "dbt_project.yml", "requirements-dev.txt"], ["android", "dbt", "dependencies"]),
+    (["db/migration/V3_1__add_index.sql"], ["sql", "flyway"]),
+    (["reports/monthly.sql"], ["sql"]),
+    (["app/models.py", "Dockerfile", "infra/main.tf"], ["python", "docker", "terraform"]),
+    (["README.md", "logo.png"], []),
+    (["lib/main.dart", "src/App.scala", "build.gradle"], ["scala", "groovy", "dart", "dependencies", "gradle"]),
+    (["Jenkinsfile", ".github/workflows/ci.yml", ".gitlab-ci.yml"], ["groovy", "github-actions", "gitlab-ci", "jenkins"]),
+    (["Module1.vb", "Lib.fs"], ["dotnet", "vbnet", "fsharp"]),
+    (["web/index.html", "web/site.scss", "api/schema.graphql", "proto/user.proto"], ["html", "css", "graphql", "protobuf"]),
+    (["db/changelog/db.changelog-master.yaml"], ["liquibase"]),
+    (["prisma/schema.prisma"], ["prisma"]),
+])
+def test_detect_packs(paths, expected):
+    assert detect_packs(paths) == expected
+
+
+@pytest.mark.parametrize("path, text, expected", [
+    ("src/OrderController.java", "import org.springframework.web.bind.annotation.RestController;\n"
+                                 "import jakarta.persistence.Entity;", ["java", "spring", "hibernate"]),
+    ("app/views.py", "from django.shortcuts import render\nfrom sqlalchemy import text", ["python", "django", "sqlalchemy"]),
+    ("api/main.py", "from fastapi import FastAPI\nimport redis\n", ["python", "fastapi", "redis"]),
+    ("db/proc.sql", "CREATE PROCEDURE dbo.GetUser @Id INT AS SELECT Name FROM dbo.Users\nGO\n", ["sql", "sqlserver"]),
+    ("db/pkg.sql", "CREATE OR REPLACE PACKAGE billing AS v VARCHAR2(10); END;", ["sql", "oracle"]),
+    ("db/t.sql", "CREATE TABLE t (id BIGSERIAL PRIMARY KEY, data JSONB);", ["sql", "postgres"]),
+    ("db/t2.sql", "CREATE TABLE t (id INT AUTO_INCREMENT) ENGINE=InnoDB;", ["sql", "mysql"]),
+    ("src/repo.ts", "import mongoose from 'mongoose';\nimport express from 'express';",
+     ["javascript", "typescript", "nodejs", "mongodb"]),
+    ("Data/AppDb.cs", "using Microsoft.EntityFrameworkCore;\nclass AppDb : DbContext {}", ["dotnet", "entityframework"]),
+    ("k8s/deploy.yaml", "apiVersion: apps/v1\nkind: Deployment\n", ["kubernetes"]),
+    ("infra/stack.yaml", "AWSTemplateFormatVersion: '2010-09-09'\nResources:\n  B:\n    Type: AWS::S3::Bucket\n",
+     ["cloudformation"]),
+    ("api/openapi.yaml", "openapi: 3.0.1\ninfo:\n  title: x\n", ["openapi"]),
+    ("docs/notes.md", "We use redis and org.springframework here.", []),
+    ("src/main/resources/mapper/UserMapper.xml", '<mapper namespace="com.x.UserMapper">', ["mybatis"]),
+    ("src/Listener.java", "import org.springframework.kafka.annotation.KafkaListener;", ["java", "spring", "kafka"]),
+    ("jobs/etl.py", "from pyspark.sql import SparkSession", ["python", "spark"]),
+    ("dags/daily.py", "from airflow import DAG", ["python", "airflow"]),
+    ("models/orders.sql", "select * from {{ ref('stg_orders') }}", ["sql", "dbt"]),
+    ("src/MainActivity.kt", "import androidx.appcompat.app.AppCompatActivity", ["kotlin", "android"]),
+])
+def test_detect_packs_from_contents(path, text, expected):
+    assert detect_packs([path], {path: text}) == expected
+
+
+def test_detect_packs_from_diff_only():
+    # PR reviews have only the diff, where every line starts with +, - or a space.
+    diff = (
+        "diff --git a/app/views.py b/app/views.py\n+++ b/app/views.py\n@@ -0,0 +1 @@\n"
+        "+from django.shortcuts import render\n"
+        "diff --git a/k8s/d.yaml b/k8s/d.yaml\n+++ b/k8s/d.yaml\n@@ -0,0 +2 @@\n"
+        "+apiVersion: apps/v1\n+kind: Deployment\n"
+    )
+    cs = ChangeSet(label="pr", diff=diff)
+    assert detect_packs(changed_paths(cs), changed_texts(cs)) == ["python", "django", "kubernetes"]
+
+
+def test_every_pack_has_a_description():
+    assert set(DESCRIPTIONS) == set(PACKS)
+
+
+def test_cli_packs_command(capsys):
+    assert cli.main(["packs"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "sqlserver" in out and "github-actions" in out
+    assert cli.main(["packs", "react"]) == cli.EXIT_OK
+    assert "dangerouslySetInnerHTML" in capsys.readouterr().out
+    assert cli.main(["packs", "cobolx"]) == cli.EXIT_ERROR
+
+
+def test_auto_packs_can_be_turned_off(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    (repo / ".crisp.toml").write_text("[crisp]\nauto_packs = false\n")
+    (repo / "app.py").write_text("x = 1\n")
+    seen = {}
+    monkeypatch.setattr(cli, "run_review", lambda cs, cfg, mode: seen.setdefault("cs", cs) and SAMPLE_REVIEW)
+    cli.main(["review", "--fail-on", "none"])
+    assert seen["cs"].packs == []
+
+
+def test_unknown_pack_rejected(repo):
+    (repo / ".crisp.toml").write_text('[crisp]\npacks = ["klingon"]\n')
+    with pytest.raises(ConfigError, match="klingon"):
+        load_config(repo)
+
+
+def test_cli_uses_project_rules_and_masks(repo, monkeypatch):
+    monkeypatch.chdir(repo)
+    (repo / ".clinerules").write_text("Always use 4 spaces.\n")
+    (repo / ".crisp.toml").write_text('[crisp]\npacks = ["java"]\n')
+    (repo / "app.py").write_text('API_TOKEN = "abcdef123456"\n')
+    seen = {}
+
+    def fake_review(cs, cfg, mode):
+        seen["cs"] = cs
+        return SAMPLE_REVIEW
+
+    monkeypatch.setattr(cli, "run_review", fake_review)
+    cli.main(["review", "--fail-on", "none"])
+    cs = seen["cs"]
+    assert ".clinerules" in cs.rules and cs.packs == ["java", "python"]  # java from config, python detected
+    assert "abcdef123456" not in cs.diff and "abcd...[REDACTED]" in cs.diff
+    assert cs.redactions >= 1
 
 
 def test_at_or_above():
