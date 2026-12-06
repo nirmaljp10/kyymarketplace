@@ -16,6 +16,7 @@ from crisp.changes import (
     repo_root,
 )
 from crisp.config import EFFORTS, PROJECT_FILE, SAMPLE, SEVERITIES, ConfigError, load_config
+from crisp.export import export_copilot
 from crisp.packs import DESCRIPTIONS, PACKS, detect_packs
 from crisp.redact import redact_changeset
 from crisp.report import at_or_above, render_json, render_markdown, render_text
@@ -58,7 +59,38 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("packs", help="list the built-in rule packs, or show the rules in one pack")
     p.add_argument("name", nargs="?", help="pack to show, e.g. java")
+
+    p = sub.add_parser(
+        "export",
+        help="write CRISP rules and review prompts for another AI assistant (GitHub Copilot)",
+        description="Write CRISP's rule packs and review prompts as GitHub Copilot instruction and prompt files "
+        "in this repository, so Copilot Chat can do CRISP reviews (type /crisp-review).",
+    )
+    p.add_argument("target", choices=["copilot"], help="assistant to export for")
+    p.add_argument("--packs", metavar="LIST", help="comma-separated packs to export (default: detected from the repo)")
     return parser
+
+
+def _export(cwd: Path, packs_arg: str | None) -> int:
+    root = repo_root(cwd) or cwd
+    cfg = load_config(root)
+    packs = None
+    if packs_arg:
+        packs = [p.strip() for p in packs_arg.split(",") if p.strip()]
+        unknown = [p for p in packs if p not in PACKS]
+        if unknown:
+            raise ConfigError(f"unknown packs: {', '.join(unknown)} (run `crisp packs` to list them)")
+    used, written, removed = export_copilot(root, cfg, packs)
+    print(f"Rule packs: {', '.join(used) or 'none detected'}")
+    for rel in written:
+        print(f"  wrote   {rel}")
+    for rel in removed:
+        print(f"  removed {rel}")
+    print(
+        "\nCommit these files. In VS Code, open Copilot Chat (Agent mode) and type /crisp-review "
+        "or /crisp-security.\nRerun `crisp export copilot` when the project starts using new languages or tools."
+    )
+    return EXIT_OK
 
 
 def _packs(name: str | None) -> int:
@@ -95,6 +127,8 @@ def run(argv: list[str] | None = None) -> int:
         return _init(cwd)
     if args.command == "packs":
         return _packs(args.name)
+    if args.command == "export":
+        return _export(cwd, args.packs)
 
     root = repo_root(cwd)
     cfg = load_config(root)

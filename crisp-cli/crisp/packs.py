@@ -855,6 +855,61 @@ _K8S_API = _m(r"^apiVersion:\s*\S+")
 _K8S_KIND = _m(r"^kind:\s*\S+")
 
 
+_JS = ["**/*.js", "**/*.jsx", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.tsx", "**/*.mts"]
+_YAML_JSON = ["**/*.yml", "**/*.yaml", "**/*.json"]
+# File globs for packs that are not (only) tied to file extensions. Used for the
+# applyTo setting of exported Copilot instruction files.
+_EXTRA_GLOBS: dict[str, list[str]] = {
+    "spring": ["**/*.java", "**/*.kt", "**/application*.properties", "**/application*.yml", "**/application*.yaml"],
+    "hibernate": ["**/*.java", "**/*.kt"],
+    "mybatis": ["**/*.java", "**/*.xml"],
+    "android": ["**/*.java", "**/*.kt", "**/AndroidManifest.xml"],
+    "django": ["**/*.py", "**/*.html"],
+    "flask": ["**/*.py", "**/*.html"],
+    "fastapi": ["**/*.py"],
+    "sqlalchemy": ["**/*.py"],
+    "airflow": ["**/*.py"],
+    "spark": ["**/*.py", "**/*.scala", "**/*.java"],
+    "rails": ["**/*.rb", "**/*.erb"],
+    "entityframework": ["**/*.cs"],
+    "nodejs": _JS + ["**/package.json"],
+    "nextjs": _JS + ["**/next.config.*"],
+    "angular": ["**/*.ts", "**/*.html"],
+    "jquery": ["**/*.js", "**/*.html"],
+    "sequelize": _JS, "typeorm": _JS, "knex": _JS,
+    "prisma": _JS,
+    "flyway": ["**/*.sql"],
+    "liquibase": ["**/*changelog*"],
+    "dbt": ["**/*.sql", "**/*.yml"],
+    "apex": ["**/*.cls"],
+    "tests": ["**/*Test.*", "**/*Tests.*", "**/*IT.*", "**/*Spec.*", "**/test_*.py", "**/*_test.*",
+              "**/*.test.*", "**/*.spec.*", "**/*_spec.rb", "**/test/**", "**/tests/**", "**/__tests__/**"],
+    "dependencies": ["**/pom.xml", "**/package.json", "**/requirements*.txt", "**/pyproject.toml", "**/Pipfile",
+                     "**/setup.py", "**/*.csproj", "**/*.vbproj", "**/*.fsproj", "**/packages.config",
+                     "**/Directory.Packages.props", "**/go.mod", "**/Gemfile", "**/Cargo.toml", "**/composer.json",
+                     "**/build.gradle", "**/build.gradle.kts", "**/libs.versions.toml", "**/pubspec.yaml"],
+    "gradle": ["**/*.gradle", "**/*.gradle.kts", "**/gradle.properties"],
+    "docker": ["**/Dockerfile", "**/Dockerfile.*", "**/*.dockerfile"],
+    "jenkins": ["**/Jenkinsfile", "**/*.jenkinsfile"],
+    "groovy": ["**/Jenkinsfile"],
+    "github-actions": [".github/workflows/**", "**/action.yml", "**/action.yaml"],
+    "gitlab-ci": ["**/.gitlab-ci.yml", ".gitlab/**"],
+    "azure-pipelines": ["**/azure-pipelines*.yml", "**/*.yml", "**/*.yaml"],
+    "kubernetes": ["**/*.yml", "**/*.yaml"],
+    "helm": ["**/*.yml", "**/*.yaml", "**/*.tpl"],
+    "ansible": ["**/*.yml", "**/*.yaml"],
+    "openapi": _YAML_JSON,
+    "cloudformation": _YAML_JSON,
+}
+
+
+def pack_globs(name: str) -> list[str]:
+    """File globs a pack applies to; ["**"] for packs that can apply to any file (databases, messaging)."""
+    globs = [f"**/*{ext}" for ext, packs in _EXTENSIONS.items() if name in packs]
+    globs += [g for g in _EXTRA_GLOBS.get(name, []) if g not in globs]
+    return globs or ["**"]
+
+
 def detect_packs(paths: list[str], texts: dict[str, str] | None = None) -> list[str]:
     """Pick rule packs from changed paths and (optionally) their contents, in PACKS order."""
     texts = texts or {}

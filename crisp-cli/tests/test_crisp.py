@@ -17,7 +17,7 @@ from crisp.changes import (
     is_sensitive,
 )
 from crisp.config import ConfigError, load_config
-from crisp.packs import DESCRIPTIONS, PACKS, detect_packs
+from crisp.packs import DESCRIPTIONS, PACKS, detect_packs, pack_globs
 from crisp.redact import redact
 from crisp.rules import candidate_dirs, collect_rules, local_fetcher
 from crisp.report import at_or_above, render_json, render_markdown, render_text
@@ -330,6 +330,50 @@ def test_cli_uses_project_rules_and_masks(repo, monkeypatch):
     assert ".clinerules" in cs.rules and cs.packs == ["java", "python"]  # java from config, python detected
     assert "abcdef123456" not in cs.diff and "abcd...[REDACTED]" in cs.diff
     assert cs.redactions >= 1
+
+
+def test_export_copilot(repo, monkeypatch, capsys):
+    monkeypatch.chdir(repo)
+    (repo / "src").mkdir()
+    (repo / "src" / "OrderController.java").write_text("import org.springframework.web.bind.annotation.RestController;\n")
+    (repo / "pom.xml").write_text("<project/>\n")
+    (repo / ".env").write_text("DB_PASSWORD=x\n")
+    (repo / ".crisp.toml").write_text('[crisp]\nrules = ["Services must log with SLF4J."]\n')
+    inst = repo / ".github" / "instructions"
+    inst.mkdir(parents=True)
+    (inst / "team.instructions.md").write_text("Our own file.\n")
+
+    assert cli.main(["export", "copilot"]) == cli.EXIT_OK
+    out = capsys.readouterr().out
+    assert "java" in out and "spring" in out and "dependencies" in out and "python" in out  # app.py in the fixture
+
+    java = (inst / "crisp-java.instructions.md").read_text()
+    assert java.startswith("---\napplyTo: '**/*.java")
+    assert "(critical) Never build SQL" in java and "[java]" in java
+    assert "**/*.java" in (inst / "crisp-spring.instructions.md").read_text()
+    assert "Services must log with SLF4J." in (inst / "crisp-project.instructions.md").read_text()
+    prompt = (repo / ".github" / "prompts" / "crisp-review.prompt.md").read_text()
+    assert prompt.startswith("---\ndescription:") and "git diff HEAD" in prompt and "crisp-*.instructions.md" in prompt
+    assert (repo / ".github" / "prompts" / "crisp-security.prompt.md").exists()
+
+    # A rerun with fewer packs removes stale CRISP files but never the team's own files.
+    assert cli.main(["export", "copilot", "--packs", "java"]) == cli.EXIT_OK
+    assert not (inst / "crisp-spring.instructions.md").exists()
+    assert (inst / "crisp-java.instructions.md").exists() and (inst / "team.instructions.md").exists()
+
+    # Files CRISP did not create are never overwritten.
+    (inst / "crisp-java.instructions.md").write_text("hand written\n")
+    assert cli.main(["export", "copilot", "--packs", "java"]) == cli.EXIT_ERROR
+    assert cli.main(["export", "copilot", "--packs", "nope"]) == cli.EXIT_ERROR
+
+
+def test_pack_globs():
+    assert pack_globs("java") == ["**/*.java"]
+    assert "**/*.tsx" in pack_globs("react") and "**/*.jsx" in pack_globs("react")
+    assert "**/pom.xml" in pack_globs("dependencies")
+    assert pack_globs("mongodb") == ["**"]
+    for name in PACKS:
+        assert pack_globs(name), name
 
 
 def test_at_or_above():

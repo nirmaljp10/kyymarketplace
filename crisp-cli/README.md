@@ -47,6 +47,7 @@ To review pull requests you also need the GitHub CLI, signed in with `gh auth lo
 | `crisp pr <url-or-number>` | A GitHub pull request. Add `--security` for a security review, or `--comment` to post the review on the PR. |
 | `crisp init` | Creates a `.crisp.toml` settings file in the project. |
 | `crisp packs [name]` | Lists the built-in rule packs, or shows the rules in one pack. |
+| `crisp export copilot` | Writes CRISP's rules and review prompts as GitHub Copilot files, so Copilot Chat can do CRISP reviews. See below. |
 
 Options for every review command:
 
@@ -137,6 +138,39 @@ exclude = ["generated/*"]
 ```
 
 `rules` are extra project rules written in plain English, and CRISP checks every review against them. You can also put personal defaults in `~/.crisp.toml`; the project file wins where both set a value.
+
+## Use it with GitHub Copilot
+
+People who have GitHub Copilot but no Claude access can still get CRISP reviews. Run this once in a repository:
+
+```bash
+crisp export copilot
+```
+
+It writes these files into the repo. Commit them:
+
+| File | What it does |
+|---|---|
+| `.github/instructions/crisp-<pack>.instructions.md` | One file per rule pack the repo uses, for example `crisp-java`, `crisp-spring` or `crisp-sqlserver`. Its `applyTo` setting limits the rules to the right files, so Copilot follows them when it writes and reviews code. |
+| `.github/instructions/crisp-project.instructions.md` | The `rules` from `.crisp.toml`, if there are any. |
+| `.github/prompts/crisp-review.prompt.md` | The CRISP review method, severities and report format. |
+| `.github/prompts/crisp-security.prompt.md` | The same, for security-only reviews. |
+
+Then, in VS Code, open Copilot Chat in **Agent** mode (so it can run `git diff`) and type:
+
+```
+/crisp-review
+/crisp-review my branch against main
+/crisp-security src/payments
+```
+
+Notes:
+
+- **Choosing packs:** they are picked by scanning the repository's files, plus any `packs` in `.crisp.toml`. To choose them yourself, use `crisp export copilot --packs java,spring,sqlserver`. Rerun the command when the project starts using a new language or tool; it updates its own files and removes ones for packs that are no longer used.
+- **Your own files are safe:** CRISP only touches files it created. It refuses to overwrite a file with the same name that someone wrote by hand, and leaves your other instruction files alone.
+- **Model:** Copilot's own model does these reviews, so results can differ from `crisp review`.
+- **Secrets:** the secret masking and withheld files of the CLI do not apply. The prompt tells Copilot not to open `.env` and key files, but Copilot can read any file in the workspace.
+- **CI:** for exit codes and a review step that can fail a build, use the CLI.
 
 ## Use it in CI
 
