@@ -225,6 +225,7 @@ def test_every_pack_rule_has_a_severity():
     (["web/src/app/user/user.component.ts", "web/src/app/user/user.component.html"],
      ["javascript", "typescript", "angular", "html"]),
     (["server/routes/orders.js", "package.json"], ["javascript", "nodejs", "dependencies"]),
+    (["package.json", "src/App.tsx"], ["javascript", "typescript", "react", "dependencies"]),  # front end: no nodejs
     (["pom.xml", "src/test/java/OrderServiceTest.java"], ["java", "dependencies", "tests"]),
     (["web/src/cart.spec.ts"], ["javascript", "typescript", "tests"]),
     (["force-app/AccountTrigger.trigger", "contracts/Vault.sol"], ["apex", "solidity"]),

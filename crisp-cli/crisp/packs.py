@@ -933,7 +933,8 @@ def detect_packs(paths: list[str], texts: dict[str, str] | None = None) -> list[
             found.add("rails")
         if "prisma" in dirs:
             found.add("prisma")
-        if name == "package.json" or (suffix in (".js", ".ts") and _NODE_DIRS & dirs):
+        # package.json alone does not mean a Node back end: front-end apps have one too.
+        if suffix in (".js", ".ts") and _NODE_DIRS & dirs:
             found.add("nodejs")
         if re.match(r"next\.config\.(js|mjs|cjs|ts)$", name):
             found.update(["javascript", "nextjs"])
